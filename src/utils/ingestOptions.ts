@@ -1,5 +1,5 @@
 import { DEFAULT_MAX_FILE_SIZE, MAX_ALLOWED_FILE_SIZE, MIN_ALLOWED_FILE_SIZE } from '../config';
-import { IngestOptions } from '../types';
+import { IngestOptions, StagingInfo } from '../types';
 
 /** Trim, drop empties and de-duplicate a user supplied list of glob patterns. */
 export function normalizePatterns(value: unknown): string[] {
@@ -48,10 +48,12 @@ export function normalizeIngestOptions(options: unknown): IngestOptions {
 /**
  * Serialize options for `gitingest-script.py`. Anything left at its default is omitted so
  * the script keeps the package defaults - no include filter, and the package's own size
- * limit. Returns undefined when there is nothing to send, so a run without custom filters
- * invokes the script with the same arguments it always did.
+ * limit. Returns undefined when there is nothing to send.
  */
-export function serializeIngestOptions(options: IngestOptions): string | undefined {
+export function serializeIngestOptions(
+    options: IngestOptions,
+    staging?: StagingInfo,
+): string | undefined {
     const payload: Record<string, unknown> = {};
 
     if (options.includePatterns.length > 0) {
@@ -62,6 +64,9 @@ export function serializeIngestOptions(options: IngestOptions): string | undefin
     }
     if (options.maxFileSize !== DEFAULT_MAX_FILE_SIZE) {
         payload.max_file_size = options.maxFileSize;
+    }
+    if (staging) {
+        payload.staging = staging;
     }
 
     return Object.keys(payload).length > 0 ? JSON.stringify(payload) : undefined;

@@ -1,14 +1,4 @@
-import { StatusMessage, ThemeColors } from './types';
-
-export const THEME: ThemeColors = {
-    primary: '#3498db',
-    primaryHover: '#2980b9',
-    danger: '#e74c3c',
-    dangerHover: '#c0392b',
-    background: '#f5f5f5',
-    border: '#e0e0e0',
-    text: '#2c3e50',
-};
+import { StatusMessage } from './types';
 
 export const COMMANDS = {
     analyze: 'vscode-gitingest.analyze',
@@ -20,6 +10,9 @@ export const COMMANDS = {
     reIngest: 'vscode-gitingest.reIngest',
 } as const;
 
+/** Never part of a digest (see `gitingest-script.py`), so staging does not copy them either. */
+export const NEVER_INGESTED = ['node_modules', '.git'];
+
 /** Matches the gitingest package default of 10 MB per file. */
 export const DEFAULT_MAX_FILE_SIZE = 10 * 1024 * 1024;
 export const MIN_ALLOWED_FILE_SIZE = 1024;
@@ -27,6 +20,7 @@ export const MAX_ALLOWED_FILE_SIZE = 100 * 1024 * 1024;
 
 export const WEBVIEW_OPTIONS = {
     enableScripts: true,
+    enableFindWidget: true,
     retainContextWhenHidden: true,
 } as const;
 
@@ -42,10 +36,13 @@ export const VERIFIED_STATUS: StatusMessage[] = [
 
 export const ERROR_MESSAGES = {
     PYTHON_NOT_INSTALLED:
-        'Python 3.x is not found. Please install Python 3.x and ensure it is added to your PATH, then try again.',
+        'Python 3.8 or newer was not found. Install it, make sure it is on your PATH, then restart your editor.',
+    INSTALL_DECLINED:
+        'The Python package "gitingest" is not installed. Press Retry Analysis to install it, or install it yourself with pip.',
     NO_WORKSPACE: 'No workspace folder is open',
     PROCESS_KILL_FAILED: 'Failed to kill the analysis process',
     UNKNOWN_ERROR: 'An unknown error occurred',
+    FOLDER_NOT_IN_WORKSPACE: 'Folder is not in the workspace or no longer exists.',
     INVALID_FOLDER: 'Invalid folder selected',
     SCM_UNRESOLVED: 'GitIngest could not resolve the selected Source Control item in this editor.',
 } as const;

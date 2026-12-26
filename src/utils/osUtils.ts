@@ -1,10 +1,20 @@
-import { exec } from 'child_process';
+import { execFile } from 'child_process';
+import * as os from 'os';
 import * as path from 'path';
 import { promisify } from 'util';
 
-const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 export class OsUtils {
+    /**
+     * Working directory for spawning a program by bare name (`py`, `git`).
+     * Windows searches the child's cwd before PATH, so using the analyzed folder
+     * would run a `py.exe` or `git.exe` planted in that repository.
+     */
+    static getSafeSpawnCwd(): string {
+        return os.homedir();
+    }
+
     static isWindows(): boolean {
         return process.platform === 'win32';
     }
@@ -40,14 +50,18 @@ export class OsUtils {
     /**
      * Force-kill a process TREE on Windows via taskkill /T, reaping grandchildren
      * the plain ChildProcess.kill() leaves behind. POSIX callers should prefer
-     * child.kill('SIGKILL') directly (no shell spawn needed).
+     * child.kill('SIGKILL') directly (no extra process needed).
      */
     static async killProcessTree(pid: number): Promise<void> {
+        const cwd = this.getSafeSpawnCwd();
         if (this.isWindows()) {
-            await execAsync(`taskkill /pid ${pid} /T /F`);
+            // By full path, for the reason given at getSafeSpawnCwd.
+            const system = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32');
+            const taskkill = path.join(system, 'taskkill.exe');
+            await execFileAsync(taskkill, ['/pid', `${pid}`, '/T', '/F'], { cwd });
         } else {
             // Defensive: POSIX fallback if ever called without a ChildProcess handle.
-            await execAsync(`kill -9 ${pid}`);
+            await execFileAsync('kill', ['-9', `${pid}`], { cwd });
         }
     }
 

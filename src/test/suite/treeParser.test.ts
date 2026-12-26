@@ -57,30 +57,25 @@ describe('treeParser', () => {
 
     describe('toGlobPattern', () => {
         it('matches everything under a directory', () => {
-            assert.strictEqual(toGlobPattern('src/services', true), 'src/services/**');
+            assert.strictEqual(toGlobPattern('src/services', true), '/src/services/**');
         });
 
         it('uses the plain path for files', () => {
-            assert.strictEqual(toGlobPattern('src/extension.ts', false), 'src/extension.ts');
+            assert.strictEqual(toGlobPattern('src/extension.ts', false), '/src/extension.ts');
         });
 
         it('trims surrounding slashes and ignores empty paths', () => {
-            assert.strictEqual(toGlobPattern('/src/', true), 'src/**');
+            assert.strictEqual(toGlobPattern('/src/', true), '/src/**');
             assert.strictEqual(toGlobPattern('', true), '');
         });
 
-        it('replaces separator chars with a wildcard so gitingest matches spaced/comma names', () => {
-            // gitingest splits include patterns on commas AND whitespace (/[,\s]+/),
-            // so `foo copy.js` becomes two patterns `foo` + `copy.js` and matches
-            // nothing. A `*` is not a separator and still matches the real char.
+        it('escapes wildcards and commas, and leaves other characters alone', () => {
             assert.strictEqual(
-                toGlobPattern('src/components/foo copy.js', false),
-                'src/components/foo*copy.js',
+                toGlobPattern('app/[slug]/page.tsx', false),
+                '/app/\\[slug\\]/page.tsx',
             );
-            assert.strictEqual(toGlobPattern('src/my folder', true), 'src/my*folder/**');
-            // A run of mixed separators collapses to a single wildcard.
-            assert.strictEqual(toGlobPattern('a  b\tc.js', false), 'a*b*c.js');
-            assert.strictEqual(toGlobPattern('dir/a,b.js', false), 'dir/a*b.js');
+            assert.strictEqual(toGlobPattern('dir/a,b.js', false), '/dir/a\\,b.js');
+            assert.strictEqual(toGlobPattern('src/my folder', true), '/src/my folder/**');
         });
     });
 });

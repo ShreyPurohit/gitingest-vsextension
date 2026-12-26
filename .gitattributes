@@ -1,0 +1,6 @@
+# The formatter expects LF, also in a Windows checkout with core.autocrlf.
+* text=auto eol=lf
+
+*.gif binary
+*.png binary
+*.webp binary
