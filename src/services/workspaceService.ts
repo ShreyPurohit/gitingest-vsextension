@@ -1,22 +1,31 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { ERROR_MESSAGES } from '../config';
-import { AnalysisResultData, IngestFileSystem } from '../types';
+import { OsUtils } from '../utils/osUtils';
+import { AnalysisResultData, IngestFileSystem, StagingInfo } from '../types';
 import { resolveIngestBatchOutcome } from '../utils/ingestBatch';
 import { copyIntoIngest, findFreeName } from '../utils/ingestCopy';
+import { logger } from '../utils/logger';
 import { isSameOrChild, normalizePath, resolveIngestDestination } from '../utils/ingestPaths';
 
 export class WorkspaceService {
     private static readonly DEFAULT_INGEST_FOLDER_NAME = 'gitingest-ingest';
     private static readonly TRACKED_INGEST_PATH_KEY = 'gitingest.trackedIngestPath';
+    /** Staging folders this extension created, and may therefore delete. */
+    private static readonly CREATED_INGEST_ROOTS_KEY = 'gitingest.createdIngestRoots';
+    /** Absolute paths of the copies of files that were staged one by one. */
+    private static readonly STAGED_FILES_KEY = 'gitingest.stagedFiles';
     private static extensionContext: vscode.ExtensionContext | undefined;
 
     public static setContext(context: vscode.ExtensionContext): void {
         this.extensionContext = context;
     }
 
-    public static getWorkspaceFolder(): vscode.WorkspaceFolder | undefined {
-        return vscode.workspace.workspaceFolders?.[0];
+    /** The workspace folder holding `targetPath`, else the first one. */
+    public static getWorkspaceFolder(targetPath?: string): vscode.WorkspaceFolder | undefined {
+        const owner =
+            targetPath && vscode.workspace.getWorkspaceFolder(vscode.Uri.file(targetPath));
+        return owner || vscode.workspace.workspaceFolders?.[0];
     }
 
     private static getTrackedIngestPath(): string | undefined {
@@ -37,8 +46,66 @@ export class WorkspaceService {
         return this.extensionContext.workspaceState.update(this.TRACKED_INGEST_PATH_KEY, undefined);
     }
 
-    public static async saveResultsToFile(data: AnalysisResultData): Promise<void> {
-        const workspaceFolder = this.getWorkspaceFolder();
+    private static getCreatedIngestRoots(): string[] {
+        return (
+            this.extensionContext?.workspaceState.get<string[]>(this.CREATED_INGEST_ROOTS_KEY) ?? []
+        );
+    }
+
+    private static async setCreatedIngestRoot(ingestPath: string, created: boolean): Promise<void> {
+        const others = this.getCreatedIngestRoots().filter((entry) => entry !== ingestPath);
+        await this.extensionContext?.workspaceState.update(
+            this.CREATED_INGEST_ROOTS_KEY,
+            created ? [...others, ingestPath] : others,
+        );
+    }
+
+    /**
+     * `gitingest.ingestFolderName` can name a folder that already holds the user's
+     * own files (e.g. `src`), so only folders we created may be deleted. The
+     * default name is ours by definition, including folders from older versions.
+     */
+    private static mayDeleteIngestRoot(ingestPath: string): boolean {
+        return (
+            path.basename(ingestPath) === this.DEFAULT_INGEST_FOLDER_NAME ||
+            this.getCreatedIngestRoots().includes(ingestPath)
+        );
+    }
+
+    private static getStagedFiles(): string[] {
+        return this.extensionContext?.workspaceState.get<string[]>(this.STAGED_FILES_KEY) ?? [];
+    }
+
+    private static async setStagedFiles(files: string[]): Promise<void> {
+        const unique = [...new Set(files)];
+        await this.extensionContext?.workspaceState.update(this.STAGED_FILES_KEY, unique);
+    }
+
+    /**
+     * What an analysis of `targetPath` should know about the staging folder.
+     * Undefined when `gitingest.ingestFolderName` names a folder of the user's own,
+     * whose files belong in a digest like any others.
+     */
+    public static getStagingInfo(targetPath: string): StagingInfo | undefined {
+        const workspaceFolder = this.getWorkspaceFolder(targetPath);
+        if (!workspaceFolder) {
+            return undefined;
+        }
+        const folder = this.getIngestRoot(workspaceFolder.uri).fsPath;
+        if (!this.mayDeleteIngestRoot(folder)) {
+            return undefined;
+        }
+        const files = this.getStagedFiles()
+            .filter((file) => isSameOrChild(folder, file))
+            .map((file) => OsUtils.toPosixPath(path.relative(folder, file)));
+        return { folder, files };
+    }
+
+    public static async saveResultsToFile(
+        data: AnalysisResultData,
+        analyzedPath?: string,
+    ): Promise<void> {
+        const workspaceFolder = this.getWorkspaceFolder(analyzedPath);
         if (!workspaceFolder) {
             throw new Error(ERROR_MESSAGES.NO_WORKSPACE);
         }
@@ -90,7 +157,16 @@ export class WorkspaceService {
             this.shouldPreserveStructure(workspaceRoot),
         );
 
-        await vscode.workspace.fs.createDirectory(ingestRoot);
+        const isNewRoot = !(await this.fileSystem.exists(ingestRoot.fsPath));
+        if (isNewRoot) {
+            await vscode.workspace.fs.createDirectory(ingestRoot);
+            await this.setCreatedIngestRoot(ingestRoot.fsPath, true);
+        }
+        if (isNewRoot) {
+            await this.setStagedFiles(
+                this.getStagedFiles().filter((file) => !isSameOrChild(ingestRoot.fsPath, file)),
+            );
+        }
         await this.setTrackedIngestPath(ingestRoot.fsPath);
 
         const stat = await vscode.workspace.fs.stat(resourceUri);
@@ -121,6 +197,9 @@ export class WorkspaceService {
         }
 
         const addedPath = path.relative(ingestRoot.fsPath, destination).split(path.sep).join('/');
+        if (!isDirectory) {
+            await this.setStagedFiles([...this.getStagedFiles(), destination]);
+        }
         if (notify) {
             vscode.window.showInformationMessage(`Added to ingest: ${addedPath}`);
         }
@@ -201,6 +280,7 @@ export class WorkspaceService {
             return entries.map(([name, type]) => ({
                 name,
                 isDirectory: (type & vscode.FileType.Directory) !== 0,
+                isSymbolicLink: (type & vscode.FileType.SymbolicLink) !== 0,
             }));
         },
         async createDirectory(directoryPath: string): Promise<void> {
@@ -244,6 +324,11 @@ export class WorkspaceService {
 
         const sanitized = configured.replace(/[\\/]/g, '').trim();
         if (!sanitized || sanitized === '.' || sanitized === '..') {
+            return this.DEFAULT_INGEST_FOLDER_NAME;
+        }
+
+        // Windows ignores trailing dots and spaces, so `.git.` is `.git` too.
+        if (/^\.git[. ]*$/i.test(sanitized)) {
             return this.DEFAULT_INGEST_FOLDER_NAME;
         }
 
@@ -301,17 +386,21 @@ export class WorkspaceService {
             return false;
         }
 
+        if (!this.mayDeleteIngestRoot(ingestRoot.fsPath)) {
+            vscode.window.showWarningMessage(
+                `Kept "${path.basename(ingestRoot.fsPath)}": GitIngest did not create this folder, so Delete After Ingest left it in place.`,
+            );
+            return false;
+        }
+
         try {
             const rel = path.relative(workspaceRoot.fsPath, ingestRoot.fsPath);
             if (rel.startsWith('..') || path.isAbsolute(rel)) {
-                console.error(
-                    'Ingest folder is not a child of workspace root; aborting delete',
-                    ingestRoot.fsPath,
-                );
+                logger().error(`Not deleting ${ingestRoot.fsPath}: outside the workspace root`);
                 return false;
             }
         } catch (error) {
-            console.error('Failed to determine path relation for ingest cleanup', error);
+            logger().error(`Not deleting ${ingestRoot.fsPath}: ${error}`);
             return false;
         }
 
@@ -319,11 +408,11 @@ export class WorkspaceService {
             await vscode.workspace.fs.delete(ingestRoot, { recursive: true, useTrash: true });
             vscode.window.showInformationMessage(`Deleted ingest folder: ${ingestRoot.fsPath}`);
             await this.clearTrackedIngestPath();
+            await this.setCreatedIngestRoot(ingestRoot.fsPath, false);
             return true;
         } catch (err) {
             const msg =
                 err instanceof Error ? err.message : 'Unknown error while deleting ingest folder';
-            console.error('Failed to delete ingest folder', err);
             vscode.window.showErrorMessage(`Failed to delete ingest folder: ${msg}`);
             return false;
         }

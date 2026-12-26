@@ -10,6 +10,8 @@ Thank you for your interest in contributing to GitIngest Extension. This documen
 
 ## Development Setup
 
+You need Node.js 22 or newer and Python 3.8 or newer. The script tests run the real engine, so install it once with `python -m pip install gitingest==0.3.1`.
+
 1. **Clone the repository**
 
     ```bash
@@ -70,27 +72,28 @@ Every push to `main` and every pull request into `main` runs the **CI** workflow
 
 Tagged releases (`v*`) and manual **Release** workflow runs only:
 
-1. Build a `.vsix`
-2. Upload it as a workflow artifact
-3. Optionally attach it to a **GitHub Release**
+1. Run all CI jobs above
+2. Optionally attach the `.vsix` they built and tested to a **GitHub Release**
 
-That step does **not** need marketplace tokens. Publishing to stores is separate because each store has its own account and PAT:
+That step does **not** need marketplace credentials. Publishing to stores is separate because each store has its own account:
 
-| Target                    | Secret name | Where to get it                                                    |
-| ------------------------- | ----------- | ------------------------------------------------------------------ |
-| Visual Studio Marketplace | `VSCE_PAT`  | Azure DevOps PAT with **Marketplace (Acquire)**                    |
-| Open VSX                  | `OVSX_PAT`  | [open-vsx.org → tokens](https://open-vsx.org/user-settings/tokens) |
+| Target                    | Authentication                                                                                        |
+| ------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Visual Studio Marketplace | Trusted Publishing: GitHub Actions gets a short-lived credential, so no token is stored               |
+| Open VSX                  | `OVSX_PAT` repository secret, from [open-vsx.org → tokens](https://open-vsx.org/user-settings/tokens) |
 
-Add both under **Settings → Secrets and variables → Actions**, then either:
+One-time Marketplace setup, by the publisher owner on the [publisher management page](https://marketplace.visualstudio.com/manage) under **Trusted Publishing → Create**:
 
-- Run the **Publish** workflow from the Actions tab (choose Marketplace, Open VSX, or both), or
-- Publish locally from the VSIX:
+| Field            | Value                   |
+| ---------------- | ----------------------- |
+| Repository owner | `ShreyPurohit`          |
+| Repository       | `gitingest-vsextension` |
+| Workflow         | `publish.yml`           |
+| Environment      | _(leave empty)_         |
 
-```bash
-npm run vsix
-npx vsce publish --packagePath gitingest-<version>.vsix --pat <VSCE_PAT>
-npx ovsx publish gitingest-<version>.vsix --pat <OVSX_PAT>
-```
+The **Publish** workflow also runs all CI jobs first. Start it from the Actions tab and choose Marketplace, Open VSX, or both.
+
+Marketplace personal access tokens (`vsce publish --pat`) stop working when Azure DevOps [retires global tokens on January 27, 2027](https://code.visualstudio.com/api/working-with-extensions/publishing-extension). If the workflow is unavailable, upload the `.vsix` by hand on the publisher management page.
 
 ## Code Style
 

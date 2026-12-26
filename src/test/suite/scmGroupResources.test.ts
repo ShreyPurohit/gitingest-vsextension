@@ -1,12 +1,17 @@
 import * as assert from 'assert';
 import * as vscode from 'vscode';
 import {
-    changedFolderChoices,
+    changeScopeChoices,
     filterUrisUnderRelativeFolder,
     resolveScmSelection,
-    urisFromScmMenuArgs,
     urisFromScmResourceGroups,
 } from '../../utils/scmGroupResources';
+
+function testWorkspace(): vscode.WorkspaceFolder {
+    const workspace = vscode.workspace.workspaceFolders?.[0];
+    assert.ok(workspace, 'the test host must open a workspace, see .vscode-test.mjs');
+    return workspace;
+}
 
 describe('scmGroupResources', () => {
     it('collects resourceStates from SCM groups when present', async () => {
@@ -31,7 +36,7 @@ describe('scmGroupResources', () => {
         const shared = vscode.Uri.file('/workspace/shared.ts');
         const other = vscode.Uri.file('/workspace/other.ts');
 
-        const fromStates = await urisFromScmMenuArgs(
+        const { uris: fromStates } = await resolveScmSelection(
             { resourceUri: shared },
             { resourceUri: shared },
             { resourceUri: other },
@@ -56,7 +61,7 @@ describe('scmGroupResources', () => {
     });
 
     it('returns an empty list for empty args and unknown empty groups', async () => {
-        assert.deepStrictEqual(await urisFromScmMenuArgs(), []);
+        assert.deepStrictEqual((await resolveScmSelection()).uris, []);
         assert.deepStrictEqual(
             await urisFromScmResourceGroups([
                 {
@@ -68,25 +73,6 @@ describe('scmGroupResources', () => {
             ]),
             [],
         );
-    });
-
-    it('urisFromScmMenuArgs reads resource states directly', async () => {
-        const file = vscode.Uri.file('/workspace/file.ts');
-        const uris = await urisFromScmMenuArgs({ resourceUri: file });
-        assert.strictEqual(uris.length, 1);
-        assert.strictEqual(uris[0].fsPath, file.fsPath);
-    });
-
-    it('urisFromScmMenuArgs resolves groups via resourceStates', async () => {
-        const file = vscode.Uri.file('/workspace/group-file.ts');
-        const uris = await urisFromScmMenuArgs({
-            id: 'workingTree',
-            label: 'Changes',
-            resourceStates: [{ resourceUri: file }],
-            dispose: () => undefined,
-        });
-        assert.strictEqual(uris.length, 1);
-        assert.strictEqual(uris[0].fsPath, file.fsPath);
     });
 
     it('resolveScmSelection marks resource states as scoped', async () => {
@@ -123,26 +109,26 @@ describe('scmGroupResources', () => {
         assert.strictEqual(result.scopeResolved, false);
     });
 
-    it('changedFolderChoices lists ancestor folders', () => {
-        const workspace = vscode.workspace.workspaceFolders?.[0];
-        if (!workspace) {
-            // Empty test host — skip without failing the suite.
-            return;
-        }
+    it('changeScopeChoices lists ancestor folders', () => {
+        const workspace = testWorkspace();
 
         const left = vscode.Uri.joinPath(workspace.uri, 'src', 'services', 'a.ts');
         const right = vscode.Uri.joinPath(workspace.uri, 'src', 'utils', 'b.ts');
-        const folders = changedFolderChoices([left, right]);
+        const folders = changeScopeChoices([left, right]);
         assert.ok(folders.includes('src'));
         assert.ok(folders.includes('src/services'));
         assert.ok(folders.includes('src/utils'));
     });
 
+    it('changeScopeChoices offers each file, also when all sit in the workspace root', () => {
+        const { uri: root } = testWorkspace();
+        const uris = ['b.ts', 'a.ts'].map((name) => vscode.Uri.joinPath(root, name));
+        assert.deepStrictEqual(changeScopeChoices(uris), ['a.ts', 'b.ts']);
+        assert.deepStrictEqual(filterUrisUnderRelativeFolder(uris, 'a.ts'), [uris[1]]);
+    });
+
     it('filterUrisUnderRelativeFolder keeps only the chosen subtree', () => {
-        const workspace = vscode.workspace.workspaceFolders?.[0];
-        if (!workspace) {
-            return;
-        }
+        const workspace = testWorkspace();
 
         const left = vscode.Uri.joinPath(workspace.uri, 'src', 'services', 'a.ts');
         const right = vscode.Uri.joinPath(workspace.uri, 'src', 'utils', 'b.ts');
@@ -151,11 +137,8 @@ describe('scmGroupResources', () => {
         assert.strictEqual(filtered[0].toString(), left.toString());
     });
 
-    it('changedFolderChoices skips un-relativizable URIs but keeps in-workspace folders (Linux QuickPick regression)', () => {
-        const workspace = vscode.workspace.workspaceFolders?.[0];
-        if (!workspace) {
-            return;
-        }
+    it('changeScopeChoices skips un-relativizable URIs but keeps in-workspace folders (Linux QuickPick regression)', () => {
+        const workspace = testWorkspace();
 
         // A file OUTSIDE every workspace folder: asRelativePath returns its
         // absolute path unchanged. On Linux that path is forward-slashed, so the
@@ -165,7 +148,7 @@ describe('scmGroupResources', () => {
         const outside = vscode.Uri.file('/etc/some-other-repo/store/x.ts');
         const inside = vscode.Uri.joinPath(workspace.uri, 'web-next-app', 'src', 'store', 'x.ts');
 
-        const folders = changedFolderChoices([outside, inside]);
+        const folders = changeScopeChoices([outside, inside]);
         assert.ok(
             folders.includes('web-next-app/src/store'),
             'in-workspace folder must survive alongside an un-relativizable URI',
@@ -174,5 +157,36 @@ describe('scmGroupResources', () => {
             !folders.some((f) => f.startsWith('/') || /^[a-zA-Z]:\//.test(f)),
             'no absolute path should leak into the folder choices',
         );
+    });
+
+    it('finds changed files with non-ASCII names through the git fallback', async () => {
+        const file = vscode.Uri.joinPath(testWorkspace().uri, 'dossier é', 'ünï.ts');
+        await vscode.workspace.fs.writeFile(file, Buffer.from('x'));
+        try {
+            const handle = { $mid: 3 } as unknown as vscode.SourceControlResourceGroup;
+            const { uris } = await resolveScmSelection(handle);
+            const names = uris.map((uri) => vscode.workspace.asRelativePath(uri, false));
+            assert.ok(names.includes('dossier é/ünï.ts'), names.join());
+        } finally {
+            await vscode.workspace.fs.delete(vscode.Uri.joinPath(file, '..'), { recursive: true });
+        }
+    });
+
+    it('combines the files one group supplies with those git finds for another', async () => {
+        const workspace = testWorkspace().uri;
+        const file = vscode.Uri.joinPath(workspace, 'untracked.ts');
+        await vscode.workspace.fs.writeFile(file, Buffer.from('x'));
+        try {
+            const supplied = vscode.Uri.joinPath(workspace, 'supplied.ts');
+            const group = { label: '', dispose: () => undefined };
+            const uris = await urisFromScmResourceGroups([
+                { ...group, id: 'index', resourceStates: [{ resourceUri: supplied }] },
+                { ...group, id: 'untracked', resourceStates: [] },
+            ]);
+            const names = uris.map((uri) => vscode.workspace.asRelativePath(uri, false));
+            assert.ok(names.includes('supplied.ts') && names.includes('untracked.ts'), `${names}`);
+        } finally {
+            await vscode.workspace.fs.delete(file);
+        }
     });
 });

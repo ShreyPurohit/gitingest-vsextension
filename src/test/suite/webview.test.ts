@@ -1,7 +1,7 @@
 import * as assert from 'assert';
 import { DEFAULT_MAX_FILE_SIZE } from '../../config';
 import { ResultFilters } from '../../types';
-import { getErrorContent, getResultsContent } from '../../webview';
+import { getErrorContent, getLoadingContent, getResultsContent } from '../../webview';
 
 const data = {
     summary: 'Files analyzed: 3',
@@ -67,7 +67,7 @@ describe('webview results', () => {
     it('offers Reset to Settings seeded from the configured values', () => {
         const html = getResultsContent(data, '/workspace/repo', filters);
         assert.ok(html.includes('data-default-exclude="**/node_modules, **/.git"'));
-        assert.ok(html.includes('onclick="resetFilters()"'));
+        assert.ok(html.includes('data-action="resetFilters"'));
     });
 
     it('styles the filter controls with the shared panel components', () => {
@@ -85,7 +85,7 @@ describe('webview results', () => {
         const html = getResultsContent(data, '/workspace/repo');
         assert.ok(!html.includes('id="gi-filters"'));
         assert.ok(html.includes('Re-Ingest'));
-        assert.ok(html.includes('data-path="/workspace/repo"'));
+        assert.ok(html.includes('data-action="reIngest"'));
     });
 
     it('disables Re-Ingest with a hover reason when staging was deleted after ingest', () => {
@@ -97,16 +97,15 @@ describe('webview results', () => {
         assert.ok(html.includes('disabled'));
         assert.ok(html.includes('aria-disabled="true"'));
         assert.ok(html.includes(`title="${reason}"`));
-        assert.ok(html.includes('data-reingest-blocked="true"'));
-        assert.ok(!html.includes('onclick="reIngest()"'), 'disabled button has no click handler');
+        assert.ok(!html.includes('data-action="reIngest"'), 'a disabled button has no action');
     });
 
     it('renders tree entries as clickable rows instead of extra buttons', () => {
         const html = getResultsContent(data, '/workspace/repo', filters);
         assert.ok(html.includes('class="tree-line tree-entry'));
-        assert.ok(html.includes('onclick="toggleEntry(this)"'));
-        assert.ok(html.includes('data-pattern="src/**"'));
-        assert.ok(html.includes('data-pattern="src/a.ts"'));
+        assert.ok(html.includes('data-action="toggleEntry"'));
+        assert.ok(html.includes('data-pattern="/src/**"'));
+        assert.ok(html.includes('data-pattern="/src/a.ts"'));
         assert.ok(!html.includes('tree-action'), 'no + / - buttons');
     });
 
@@ -115,26 +114,27 @@ describe('webview results', () => {
             ...filters,
             applied: {
                 ...filters.applied,
-                includePatterns: ['src/**'],
-                excludePatterns: ['src/a.ts'],
+                includePatterns: ['/src/**'],
+                excludePatterns: ['/src/a.ts'],
             },
         });
         const included = html.match(
-            /class="tree-line tree-entry[^"]*"[^>]*data-pattern="src\/\*\*"/,
+            /class="tree-line tree-entry[^"]*"[^>]*data-pattern="\/src\/\*\*"/,
         );
         const excluded = html.match(
-            /class="tree-line tree-entry[^"]*"[^>]*data-pattern="src\/a\.ts"/,
+            /class="tree-line tree-entry[^"]*"[^>]*data-pattern="\/src\/a\.ts"/,
         );
         assert.ok(included?.[0].includes('is-included'));
         assert.ok(excluded?.[0].includes('is-excluded'));
-        assert.ok(html.includes('.tree-entry.is-excluded {text-decoration: line-through'));
+        assert.ok(html.includes('text-decoration: line-through'));
     });
 
     it('leaves the digest in the extension instead of duplicating it in the DOM', () => {
         const html = getResultsContent(data, '/workspace/repo', filters);
         assert.ok(!html.includes('data-raw'));
-        assert.ok(html.includes("command: 'copy', section: section"));
-        assert.ok(html.includes("vscode.postMessage({ command: 'saveToFile' })"));
+        assert.strictEqual(html.split(data.content).length, 2, 'the digest appears once');
+        assert.ok(html.includes('data-action="copy" data-section="content"'));
+        assert.ok(html.includes('data-action="saveToFile"'));
     });
 
     it('falls back to plain text when the tree is not in the expected format', () => {
@@ -149,7 +149,7 @@ describe('webview results', () => {
 
     it('offers an open-in-editor action', () => {
         const html = getResultsContent(data, '/workspace/repo', filters);
-        assert.ok(html.includes('openInEditor()'));
+        assert.ok(html.includes('data-action="openInEditor"'));
     });
 
     it('escapes analysis output', () => {
@@ -167,5 +167,40 @@ describe('webview results', () => {
         assert.ok(html.includes('Failed &lt;b&gt;run&lt;/b&gt;'));
         assert.ok(html.includes('path &lt;script&gt;x&lt;/script&gt;'));
         assert.ok(!html.includes('<script>x</script>'));
+    });
+
+    it('escapes loading status text, which includes the folder name', () => {
+        const html = getLoadingContent([
+            { text: 'Analyzing folder: <img src=x onerror=alert(1)>...', type: 'info' },
+        ]);
+        assert.ok(!html.includes('<img src=x'));
+        assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'));
+    });
+
+    it('splits the pattern field on commas, but not on escaped ones', () => {
+        const html = getResultsContent({ summary: '', tree: '', content: '' });
+        const source = /function splitPatterns\(value\).*/.exec(html)?.[0];
+        assert.ok(source);
+        const split = new Function(`${source}; return splitPatterns;`)();
+        assert.deepStrictEqual(split('*.md, /dir/a\\, b.ts\nsrc/'), [
+            '*.md',
+            '/dir/a\\, b.ts',
+            'src/',
+        ]);
+    });
+
+    it('runs only its own script, and none from inline handlers', () => {
+        const pages = [
+            getResultsContent(data, '/workspace/repo', filters),
+            getLoadingContent([]),
+            getErrorContent('Failed', ['reason']),
+        ];
+        const nonces = pages.map((html) => {
+            const nonce = /script-src 'nonce-([^']+)';/.exec(html)?.[1];
+            assert.deepStrictEqual(html.match(/<script[^>]*>/g), [`<script nonce="${nonce}">`]);
+            assert.doesNotMatch(html, /<[^>]+\son\w+=/);
+            return nonce;
+        });
+        assert.strictEqual(new Set(nonces).size, pages.length, 'every page has its own nonce');
     });
 });

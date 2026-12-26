@@ -4,6 +4,54 @@ All notable changes to this project will be documented in this file.
 
 ---
 
+## [0.8.0] — Safer & More Accurate Digests
+
+Security
+
+- On Windows, analyzing a repository could run a `py.exe`, `python.exe` or `git.exe` placed inside that repository. Programs are no longer looked up in the analyzed folder.
+- Folder names are now escaped on the loading screen.
+- The results panel only runs its own script and loads nothing from the network.
+
+Fixed
+
+- **Add to Ingest** now stages every item selected in the Explorer, not only the one you right-clicked.
+- Repositories stored under a path containing `github.com`, `gitlab.com` or another Git host (the usual Go layout) can now be analyzed. Previously the path was mistaken for a remote URL.
+- **Analyze This Folder** from Source Control now includes every file you select, such as `app/[slug]/page.tsx`, lock files, SVGs and files in `build/` or `bin/`, and only those files. Files that cannot be included, for example deleted ones, are listed in the summary.
+- Analyzing a subfolder or the staging folder now respects the `.gitignore` files above it.
+- `!` exceptions in `.gitignore` now work every time, in the same order Git applies them.
+- Large Source Control selections no longer fail on Windows.
+- Changed files with non-English names are found when the editor does not say which files you clicked.
+- In editors that do not say what you clicked in Source Control, GitIngest now always asks when several files changed, and lists files as well as folders. It used to take all changes if they were in the workspace root.
+- That fallback also works when the workspace is a subfolder of the repository.
+- Exclusion patterns containing spaces, such as `my notes.txt`, match that name instead of each word.
+- Saved digests such as `digest (1).txt` and the staging folder are left out when you analyze the workspace.
+- **Add to Ingest** no longer copies `node_modules` or `.git` from inside a folder.
+- **Delete After Ingest** no longer deletes a folder GitIngest did not create, for example when `gitingest.ingestFolderName` is set to an existing folder such as `src`.
+- Closing or cancelling one GitIngest panel no longer stops an analysis running in another, and cancelling no longer shows an error.
+- **Retry Analysis** repeats the analysis that failed, with the same folder and filters. It used to analyze the whole first workspace folder.
+- In a workspace with several folders, **Analyze Current Folder** asks which one to use, and **Save to File** saves next to the folder you analyzed.
+- Errors show one readable reason instead of the engine's full log.
+
+Added
+
+- The extension asks before it installs the `gitingest` Python package. It installs version 0.3.1 or a later 0.3 release, and leaves a version you already have alone.
+- A **GitIngest** log in the Output panel, also opened by **Show Log** on the error screen.
+- The summary says when a digest may be incomplete because gitingest reached one of its limits (10,000 files, 500 MB in total, or 20 folder levels).
+- The results panel follows dark and high-contrast themes, and Ctrl+F / Cmd+F searches it.
+
+Changed
+
+- VS Code 1.74 or newer is required. Older versions could install the extension, but its commands did not start.
+- Python 3.8 or newer is required, as `gitingest` already did. If you have several Pythons, one that has `gitingest` is preferred, and the choice no longer varies between sessions.
+- Command titles no longer show "GitIngest" twice. **Analyze This Folder** and **Add to Ingest** are gone from the Command Palette, where they could only fail. They remain in the right-click menus.
+- A file you select or stage on its own is included even if `.gitignore` lists it. Files inside a selected folder still follow the ignore rules, and your own exclusions always apply.
+- Clicking an entry in the results tree now filters exactly that file or folder, not others with the same name.
+- Separate patterns with commas. Spaces no longer separate them.
+- The digest summary shows the analyzed folder's name instead of its full local path.
+- If you use a custom `gitingest.ingestFolderName`, a staging folder created by an earlier version is kept once with a message. Delete it yourself; folders created from now on are cleaned up as before.
+
+---
+
 ## [0.7.4] — Filename & Cross-Platform Fixes
 
 Fixed

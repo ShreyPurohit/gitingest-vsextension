@@ -141,6 +141,25 @@ describe('ingestCopy', () => {
             assert.ok(!(await fs.exists(p('repo', 'ingest', 'src', 'utils (1)'))));
         });
 
+        it('leaves node_modules and .git behind and copies clean folders whole', async () => {
+            const fs = new FakeFileSystem({
+                'repo/app/a.ts': 'a',
+                'repo/app/lib/b.ts': 'b',
+                'repo/app/web/c.ts': 'c',
+                'repo/app/web/node_modules/dep/index.js': 'dep',
+                'repo/app/.git/HEAD': 'ref',
+            });
+
+            await copyIntoIngest(fs, p('repo', 'app'), p('repo', 'ingest'), 'app', true);
+
+            const staged = [...fs.files.keys()].filter((f) => f.startsWith(p('repo', 'ingest')));
+            assert.deepStrictEqual(
+                staged.sort(),
+                ['a.ts', 'lib/b.ts', 'web/c.ts'].map((f) => p('repo', 'ingest', 'app', f)).sort(),
+            );
+            assert.ok(fs.copies.some(([from]) => from === p('repo', 'app', 'lib')));
+        });
+
         it('suffixes a file that would overwrite an existing one', async () => {
             const fs = new FakeFileSystem({
                 'repo/a.ts': 'new',

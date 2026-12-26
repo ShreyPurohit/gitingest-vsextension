@@ -2,14 +2,15 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import {
     DEFAULT_MAX_FILE_SIZE,
-    ERROR_MESSAGES,
     LAST_INGEST_OPTIONS_KEY,
     LAST_INGESTED_PATH_KEY,
     VERIFIED_STATUS,
 } from '../config';
-import { AnalysisResult, IngestOptions, StatusMessage } from '../types';
+import { AnalysisRequest, AnalysisResultData, IngestOptions, StatusMessage } from '../types';
+import { throwIfAborted } from '../utils/abort';
 import { extractGitingestJsonPayload } from '../utils/gitingestPayload';
 import { normalizeIngestOptions, serializeIngestOptions } from '../utils/ingestOptions';
+import { logger } from '../utils/logger';
 import { PythonHandler } from '../utils/pythonHandler';
 import {
     reIngestUnavailableAfterCleanup,
@@ -31,83 +32,73 @@ export class AnalysisService {
         this.extensionContext = context;
     }
 
-    public static async verifyDependencies(panel: vscode.WebviewPanel): Promise<void> {
+    public static async verifyDependencies(
+        panel: vscode.WebviewPanel,
+        signal: AbortSignal,
+    ): Promise<void> {
         const statusMessages: StatusMessage[] = [];
-        const workspaceFolder = WorkspaceService.getWorkspaceFolder();
-
-        if (!workspaceFolder) {
-            throw new Error(ERROR_MESSAGES.NO_WORKSPACE);
-        }
 
         await this.pythonHandler.verifyPythonInstallation();
+        throwIfAborted(signal);
         statusMessages.push(VERIFIED_STATUS[0]);
         WebviewService.updateLoadingStatus(panel, statusMessages);
 
         await this.pythonHandler.verifyGitIngest();
+        throwIfAborted(signal);
         statusMessages.push(VERIFIED_STATUS[1]);
         WebviewService.updateLoadingStatus(panel, statusMessages);
     }
 
     public static async analyze(
         panel: vscode.WebviewPanel,
-        targetPath: string,
-        statusMessage: string,
-        optionsOverride?: unknown,
+        request: AnalysisRequest,
+        signal: AbortSignal,
     ): Promise<void> {
+        const { targetPath } = request;
         WebviewService.updateLoadingStatus(panel, [
             ...VERIFIED_STATUS,
-            { text: statusMessage, type: 'info' },
+            { text: request.statusMessage, type: 'info' },
         ]);
 
-        const options = this.resolveIngestOptions(targetPath, optionsOverride);
-        const result = await this.getOutput(targetPath, options);
+        const options = this.resolveIngestOptions(targetPath, request.options);
+        const startedAt = Date.now();
+        const data = await this.getOutput(targetPath, options, signal);
+        logger().info(`Analyzed ${targetPath} in ${Date.now() - startedAt} ms`);
 
-        if (result.type === 'error') {
-            throw new Error(result.message);
-        }
+        // Capture before cleanup clears tracking.
+        const analyzedTrackedIngestRoot = WorkspaceService.isTrackedIngestRoot(targetPath);
 
-        if (result.data) {
-            // Capture before cleanup clears tracking.
-            const analyzedTrackedIngestRoot = WorkspaceService.isTrackedIngestRoot(targetPath);
-
-            let cleanupDeleted = false;
-            try {
-                const workspaceRoot = WorkspaceService.getWorkspaceFolder();
-                if (workspaceRoot) {
-                    cleanupDeleted = await WorkspaceService.cleanupIngestFolder(
-                        workspaceRoot.uri,
-                        targetPath,
-                    );
-                }
-            } catch (cleanupError) {
-                console.error('Error cleaning up ingest folder:', cleanupError);
-            }
-
-            const reIngestUnavailableReason = reIngestUnavailableAfterCleanup({
-                analyzedTrackedIngestRoot,
-                cleanupDeleted,
-            });
-
-            if (this.extensionContext) {
-                await this.extensionContext.workspaceState.update(
-                    LAST_INGESTED_PATH_KEY,
+        let cleanupDeleted = false;
+        try {
+            const workspaceFolder = WorkspaceService.getWorkspaceFolder(targetPath);
+            if (workspaceFolder) {
+                cleanupDeleted = await WorkspaceService.cleanupIngestFolder(
+                    workspaceFolder.uri,
                     targetPath,
                 );
-                await this.extensionContext.workspaceState.update(LAST_INGEST_OPTIONS_KEY, options);
-                await writeReIngestUnavailableReason(
-                    this.extensionContext,
-                    reIngestUnavailableReason,
-                );
             }
-
-            WebviewService.showResults(panel, result.data, targetPath, {
-                applied: options,
-                defaults: this.resolveIngestOptions(targetPath),
-                reIngestUnavailableReason,
-            });
-        } else {
-            throw new Error('Analysis result data is undefined');
+        } catch (error) {
+            logger().error(`Could not clean up the ingest folder: ${error}`);
         }
+
+        const reIngestUnavailableReason = reIngestUnavailableAfterCleanup({
+            analyzedTrackedIngestRoot,
+            cleanupDeleted,
+        });
+
+        if (this.extensionContext) {
+            const { workspaceState } = this.extensionContext;
+            await workspaceState.update(LAST_INGESTED_PATH_KEY, targetPath);
+            await workspaceState.update(LAST_INGEST_OPTIONS_KEY, options);
+            await writeReIngestUnavailableReason(this.extensionContext, reIngestUnavailableReason);
+        }
+
+        throwIfAborted(signal);
+        WebviewService.showResults(panel, data, targetPath, {
+            applied: options,
+            defaults: this.resolveIngestOptions(targetPath),
+            reIngestUnavailableReason,
+        });
     }
 
     /**
@@ -122,9 +113,7 @@ export class AnalysisService {
             return normalizeIngestOptions(optionsOverride);
         }
 
-        const resource =
-            vscode.workspace.getWorkspaceFolder(vscode.Uri.file(targetPath))?.uri ??
-            WorkspaceService.getWorkspaceFolder()?.uri;
+        const resource = WorkspaceService.getWorkspaceFolder(targetPath)?.uri;
         if (!resource) {
             return normalizeIngestOptions(undefined);
         }
@@ -138,31 +127,14 @@ export class AnalysisService {
     }
 
     public static async getOutput(
-        repoPath: string,
-        options?: IngestOptions,
-    ): Promise<AnalysisResult> {
-        const pathTrimmed = typeof repoPath === 'string' ? repoPath.trim() : '';
-        if (!pathTrimmed) {
-            return {
-                type: 'error',
-                message: 'Invalid or missing repository path.',
-            };
-        }
-        try {
-            const resolved = options ?? this.resolveIngestOptions(pathTrimmed);
-            const serialized = serializeIngestOptions(resolved);
-            const args = serialized ? [pathTrimmed, serialized] : [pathTrimmed];
-            const output = await this.pythonHandler.executeScriptWithProcess(this.scriptPath, args);
-            const jsonPayload = extractGitingestJsonPayload(output);
-            return {
-                type: 'success',
-                data: JSON.parse(jsonPayload),
-            };
-        } catch (error) {
-            return {
-                type: 'error',
-                message: error instanceof Error ? error.message : ERROR_MESSAGES.UNKNOWN_ERROR,
-            };
-        }
+        targetPath: string,
+        options: IngestOptions = this.resolveIngestOptions(targetPath),
+        signal?: AbortSignal,
+    ): Promise<AnalysisResultData> {
+        const output = await this.pythonHandler.runScript(this.scriptPath, [targetPath], {
+            input: serializeIngestOptions(options, WorkspaceService.getStagingInfo(targetPath)),
+            signal,
+        });
+        return JSON.parse(extractGitingestJsonPayload(output));
     }
 }

@@ -1,4 +1,5 @@
 import * as path from 'path';
+import { NEVER_INGESTED } from '../config';
 import { IngestFileSystem } from '../types';
 
 /**
@@ -31,6 +32,23 @@ export async function findFreeName(
     }
 }
 
+/** Folders under `source`, itself included, with a `NEVER_INGESTED` entry somewhere below. */
+async function foldersToFilter(fs: IngestFileSystem, source: string): Promise<Set<string>> {
+    const found = new Set<string>();
+    for (const entry of await fs.readDirectory(source)) {
+        if (NEVER_INGESTED.includes(entry.name)) {
+            found.add(source);
+        } else if (entry.isDirectory && !entry.isSymbolicLink) {
+            const below = await foldersToFilter(fs, path.join(source, entry.name));
+            if (below.size > 0) {
+                found.add(source);
+                below.forEach((folder) => found.add(folder));
+            }
+        }
+    }
+    return found;
+}
+
 /**
  * Copy a resource into the ingest folder, returning where it landed.
  *
@@ -38,6 +56,8 @@ export async function findFreeName(
  * `src/a.ts` and then `src/` should fill one mirrored tree, not leave a second
  * `src (1)` beside it - while a file that would overwrite an existing one keeps
  * the " (1)" suffix, since overwriting would silently drop its contents.
+ *
+ * `node_modules` and `.git` inside a directory are left behind.
  */
 export async function copyIntoIngest(
     fs: IngestFileSystem,
@@ -53,20 +73,31 @@ export async function copyIntoIngest(
     }
 
     const destination = path.join(destinationParent, name);
-    if (!(await fs.exists(destination))) {
+    await copyDirectory(fs, source, destination, await foldersToFilter(fs, source));
+    return destination;
+}
+
+async function copyDirectory(
+    fs: IngestFileSystem,
+    source: string,
+    destination: string,
+    toFilter: ReadonlySet<string>,
+): Promise<void> {
+    if (!toFilter.has(source) && !(await fs.exists(destination))) {
         await fs.copy(source, destination);
-        return destination;
+        return;
     }
 
     await fs.createDirectory(destination);
     for (const entry of await fs.readDirectory(source)) {
-        await copyIntoIngest(
-            fs,
-            path.join(source, entry.name),
-            destination,
-            entry.name,
-            entry.isDirectory,
-        );
+        if (NEVER_INGESTED.includes(entry.name)) {
+            continue;
+        }
+        const from = path.join(source, entry.name);
+        if (entry.isDirectory) {
+            await copyDirectory(fs, from, path.join(destination, entry.name), toFilter);
+        } else {
+            await fs.copy(from, await findFreeName(fs, destination, entry.name, 'file'));
+        }
     }
-    return destination;
 }

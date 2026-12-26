@@ -14,6 +14,23 @@ export function isSameOrChild(basePath: string, candidatePath: string): boolean 
 }
 
 /**
+ * Drop paths that sit inside another selected path. Staging a folder already
+ * copies its contents, so staging a selected child too would add a " (1)" copy.
+ */
+export function withoutNestedPaths(paths: readonly string[]): string[] {
+    return paths.filter(
+        (candidate, index) =>
+            !paths.some(
+                (other, otherIndex) =>
+                    otherIndex !== index &&
+                    isSameOrChild(other, candidate) &&
+                    // Identical entries: keep the first one only.
+                    (!isSameOrChild(candidate, other) || otherIndex < index),
+            ),
+    );
+}
+
+/**
  * Map a workspace resource onto its destination inside the ingest folder.
  *
  * With `preserveStructure` the resource keeps its workspace-relative path, so
