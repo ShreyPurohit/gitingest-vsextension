@@ -1,6 +1,10 @@
 import * as assert from 'assert';
 import * as path from 'path';
-import { isSameOrChild, resolveIngestDestination } from '../../utils/ingestPaths';
+import {
+    isSameOrChild,
+    resolveIngestDestination,
+    withoutNestedPaths,
+} from '../../utils/ingestPaths';
 
 const root = path.join(path.sep, 'workspace', 'repo');
 const p = (...segments: string[]) => path.join(root, ...segments);
@@ -67,6 +71,20 @@ describe('ingestPaths', () => {
                 () => resolveIngestDestination(root, root, true),
                 /inside the workspace root/,
             );
+        });
+    });
+
+    describe('withoutNestedPaths', () => {
+        it('drops children of a selected folder and repeated entries', () => {
+            assert.deepStrictEqual(
+                withoutNestedPaths([p('src', 'a.ts'), p('src'), p('b.ts'), p('b.ts')]),
+                [p('src'), p('b.ts')],
+            );
+        });
+
+        it('keeps siblings whose names share a prefix', () => {
+            const paths = [p('src'), p('src-old', 'a.ts')];
+            assert.deepStrictEqual(withoutNestedPaths(paths), paths);
         });
     });
 });

@@ -6,7 +6,8 @@
 #   3. coverage – src-only coverage report (Ubuntu)
 #   4. package  – build a .vsix and upload it as a workflow artifact
 #
-# Triggers: pushes to main, and pull requests into main.
+# Triggers: pushes to main, pull requests into main, and the Release and Publish
+# workflows, which ship the .vsix built here.
 # Feature / Dependabot branches are covered by the pull_request event only
 # (so each Dependabot PR does not also get a duplicate run from push).
 
@@ -17,6 +18,7 @@ on:
         branches: [main]
     pull_request:
         branches: [main]
+    workflow_call:
 
 concurrency:
     group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -31,10 +33,10 @@ jobs:
         runs-on: ubuntu-latest
         steps:
             - name: Checkout
-              uses: actions/checkout@v5
+              uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
             - name: Setup Node.js
-              uses: actions/setup-node@v5
+              uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
               with:
                   node-version: '24'
                   cache: npm
@@ -63,16 +65,25 @@ jobs:
                 os: [ubuntu-latest, windows-latest]
         steps:
             - name: Checkout
-              uses: actions/checkout@v5
+              uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
             - name: Setup Node.js
-              uses: actions/setup-node@v5
+              uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
               with:
                   node-version: '24'
                   cache: npm
 
             - name: Install dependencies
               run: npm ci
+
+            - name: Setup Python
+              uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+              with:
+                  python-version: '3.13'
+
+            # The script tests run the real engine
+            - name: Install gitingest
+              run: python -m pip install gitingest==0.3.1
 
             # Extension host loads dist/extension.js
             - name: Build extension
@@ -99,16 +110,25 @@ jobs:
         needs: quality
         steps:
             - name: Checkout
-              uses: actions/checkout@v5
+              uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
             - name: Setup Node.js
-              uses: actions/setup-node@v5
+              uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
               with:
                   node-version: '24'
                   cache: npm
 
             - name: Install dependencies
               run: npm ci
+
+            - name: Setup Python
+              uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+              with:
+                  python-version: '3.13'
+
+            # The script tests run the real engine
+            - name: Install gitingest
+              run: python -m pip install gitingest==0.3.1
 
             - name: Build extension
               run: node esbuild.js
@@ -123,7 +143,7 @@ jobs:
 
             - name: Upload coverage report
               if: always()
-              uses: actions/upload-artifact@v6
+              uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
               with:
                   name: coverage-report
                   path: coverage/
@@ -136,10 +156,10 @@ jobs:
         needs: [quality, test]
         steps:
             - name: Checkout
-              uses: actions/checkout@v5
+              uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
             - name: Setup Node.js
-              uses: actions/setup-node@v5
+              uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
               with:
                   node-version: '24'
                   cache: npm
@@ -151,7 +171,7 @@ jobs:
               run: npm run vsix
 
             - name: Upload VSIX
-              uses: actions/upload-artifact@v6
+              uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
               with:
                   name: gitingest-vsix
                   path: '*.vsix'

@@ -34,6 +34,26 @@ describe('Extension', () => {
         }
     });
 
+    it('names each command once and hides those that need a selection from the palette', () => {
+        const packageJsonPath = path.resolve(__dirname, '../../../package.json');
+        const { commands, menus } = JSON.parse(
+            fs.readFileSync(packageJsonPath, 'utf8'),
+        ).contributes;
+        for (const { title, category } of commands) {
+            assert.match(title, /^GitIngest: /);
+            assert.strictEqual(category, undefined, 'the palette would show the name twice');
+        }
+        const hidden = menus.commandPalette
+            .filter((entry: { when: string }) => entry.when === 'false')
+            .map((entry: { command: string }) => entry.command);
+        assert.deepStrictEqual(hidden.sort(), [
+            'vscode-gitingest.addToIngest',
+            'vscode-gitingest.addToIngestFromScm',
+            'vscode-gitingest.analyzeFolder',
+            'vscode-gitingest.analyzeFolderFromScm',
+        ]);
+    });
+
     it('wires Explorer and Source Control to typed command entry points', () => {
         const packageJsonPath = path.resolve(__dirname, '../../../package.json');
         const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));

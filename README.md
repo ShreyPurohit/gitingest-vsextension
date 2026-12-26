@@ -37,11 +37,11 @@ GitIngest is a code editor extension that analyzes your entire codebase—Git re
 <tr>
 <td>
 
-**🔧 Zero Setup Required**
+**🔧 Little Setup**
 
-- No CLI installation needed
-- Everything runs within your editor
-- Works offline with 100% local execution
+- Needs Python 3.8 or newer
+- Offers to install the `gitingest` Python package the first time
+- Your code is analyzed on your machine
 
 </td>
 <td>
@@ -92,7 +92,7 @@ GitIngest is a code editor extension that analyzes your entire codebase—Git re
 
 - Right-click menus in Explorer and Source Control
 - Command palette integration
-- No external dependencies
+- Open the digest in an editor tab
 - Instant results in webview
 
 </td>
@@ -118,8 +118,9 @@ GitIngest is a code editor extension that analyzes your entire codebase—Git re
 
 Before getting started, ensure you have:
 
-1. **VS Code 1.54.0 or higher**
-2. **Python 3.x** installed and added to your system PATH
+1. **VS Code 1.74 or higher**, or an editor based on it
+2. **Python 3.8 or higher** installed and added to your system PATH
+3. **An internet connection for the first analysis**, see [Privacy & Security](#privacy--security)
 
 > 💡 **Quick Check**: Open a terminal and run `python --version` or `python3 --version` to verify installation
 
@@ -134,6 +135,7 @@ Before getting started, ensure you have:
     - Open any project folder in your editor
     - Right-click a folder in Explorer, or changed files/folders in Source Control
     - Select **"GitIngest: Analyze This Folder"**
+    - If the `gitingest` Python package is missing, choose **Install** when asked
     - View results in the webview panel!
 
 ---
@@ -151,7 +153,7 @@ Before getting started, ensure you have:
 2. Choose **"GitIngest: Analyze This Folder"** — Explorer digests the full folder; Source Control digests only the selected changes
 3. View results in the automatically opened webview panel
 
-> **Cross-editor note:** VS Code and Cursor hand the extension the exact file/folder you clicked in Source Control, so analysis is one click. Some editors (e.g. Kiro) don't resolve the clicked item for third-party extensions — there, GitIngest shows a quick **folder picker** built from your actual changes so you can still scope to one folder. See [`docs/KIRO-SCM-BUG.md`](./docs/KIRO-SCM-BUG.md) for details.
+> **Cross-editor note:** VS Code, Cursor and Kiro hand the extension the exact file or folder you clicked in Source Control. Some editors, such as earlier Kiro versions, do not ([Kiro issue 11835](https://github.com/kirodotdev/Kiro/issues/11835)). There, GitIngest asks which of your changed folders or files to use.
 
 </details>
 
@@ -191,8 +193,8 @@ creating a second one. Files that would overwrite an existing staged copy get a 
 <summary><strong>⌨️ Keyboard-First Approach</strong></summary>
 
 1. Press `Ctrl/Cmd + Shift + P` to open Command Palette
-2. Type and select **"GitIngest: Analyze Repository"**
-3. Follow the prompts and review your analysis
+2. Select **"GitIngest: Analyze Current Folder"** to analyze the open workspace folder, or **"GitIngest: Re-Ingest Last Folder"** to repeat the last analysis
+3. If several folders are open, choose one
 
 </details>
 
@@ -235,7 +237,7 @@ only re-runs when you press **Re-Ingest**, so you can mark several entries in on
 
 Above the results, the same controls gitingest.com gives you:
 
-- an **Exclude / Include** selector and one pattern field (`*.md, src/`)
+- an **Exclude / Include** selector and one pattern field (`*.md, src/`; separate patterns with commas)
 - an **Include files under** slider for the size limit
 
 Press **Re-Ingest** to re-run with the new filters, or **Reset to Settings** to go back to your
@@ -274,7 +276,7 @@ Detailed breakdown including:
 GitIngest handles these automatically:
 
 - ✅ Python environment detection
-- ✅ GitIngest package verification
+- ✅ GitIngest package verification, with your permission before anything is installed
 - ✅ Platform-specific command execution
 - ✅ Intelligent process management
 
@@ -282,14 +284,14 @@ GitIngest handles these automatically:
 
 Access via **File > Preferences > Settings > Extensions > GitIngest**:
 
-| Setting                            | Default                      | What it does                                                                                                                    |
-| ---------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `gitingest.ingestFolderName`       | `gitingest-ingest`           | Folder used to stage files when using Add to Ingest.                                                                            |
-| `gitingest.preserveStructureOnAdd` | `true`                       | Keep the workspace-relative path of staged files and folders.                                                                   |
-| `gitingest.deleteAfterIngest`      | `false`                      | Delete the Add to Ingest staging folder after you successfully analyze that staging folder (not after analyzing other folders). |
-| `gitingest.fileExclusions`         | `**/node_modules`, `**/.git` | Glob patterns to exclude, in addition to `.gitignore` and `.gitingestignore`.                                                   |
-| `gitingest.includePatterns`        | _(empty)_                    | Glob patterns to include; when empty, everything that is not excluded is included.                                              |
-| `gitingest.maxFileSize`            | `10485760` (10 MB)           | Maximum size in bytes of a single file in the digest.                                                                           |
+| Setting                            | Default                      | What it does                                                                                                                                                               |
+| ---------------------------------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `gitingest.ingestFolderName`       | `gitingest-ingest`           | Folder used to stage files when using Add to Ingest.                                                                                                                       |
+| `gitingest.preserveStructureOnAdd` | `true`                       | Keep the workspace-relative path of staged files and folders.                                                                                                              |
+| `gitingest.deleteAfterIngest`      | `false`                      | Delete the Add to Ingest staging folder after you successfully analyze that staging folder (not after analyzing other folders). Folders GitIngest did not create are kept. |
+| `gitingest.fileExclusions`         | `**/node_modules`, `**/.git` | Glob patterns to exclude, in addition to `.gitignore` and `.gitingestignore`.                                                                                              |
+| `gitingest.includePatterns`        | _(empty)_                    | Glob patterns to include; when empty, everything that is not excluded is included.                                                                                         |
+| `gitingest.maxFileSize`            | `10485760` (10 MB)           | Maximum size in bytes of a single file in the digest.                                                                                                                      |
 
 These pattern and size settings seed the filter bar in the results panel, which can override them
 for a single run. Panel overrides are what **Re-Ingest Last Folder** replays.
@@ -298,11 +300,18 @@ for a single run. Panel overrides are what **Re-Ingest Last Folder** replays.
 
 You can add a **`.gitingestignore`** file in the root of the folder you are analyzing. It uses the same format as `.gitignore`. Files and folders listed there are excluded from ingestion but remain in version control, so you don't need to add them to `.gitignore` just to keep them out of the digest.
 
-The engine respects both `.gitignore` and `.gitingestignore` by default. A recent version of the gitingest Python package (e.g. 0.3.x) is required for `.gitingestignore` support.
+Both files are applied the way Git applies `.gitignore`, including `!` exceptions and the files in parent folders up to the repository root. A few rules apply on top:
+
+- A file you select in Source Control or stage on its own is included even if an ignore file lists it. For files inside a selected folder, the ignore files still apply.
+- `gitingest.fileExclusions` and exclusions set in the results panel always apply, also to files you select.
+- `node_modules` and `.git` are never included.
+- To include one ignored file through `gitingest.includePatterns`, write its path from the folder you analyze with a leading slash, such as `/dist/schema.json`.
 
 ---
 
 ## Troubleshooting
+
+If an analysis fails, press **Show Log** on the error screen, or open **View → Output** and choose **GitIngest**. The log contains the full error; it also lists local file paths, so check it before you share it.
 
 ### Common Issues & Quick Fixes
 
@@ -313,7 +322,7 @@ The engine respects both `.gitignore` and `.gitingestignore` by default. A recen
 
 **Quick Solutions:**
 
-1. Install Python 3.x from [python.org](https://python.org)
+1. Install Python 3.8 or newer from [python.org](https://python.org)
 2. Ensure "Add Python to PATH" is checked during installation
 3. Restart your editor after installation
 4. Test with `python --version` in terminal
@@ -362,7 +371,7 @@ The engine respects both `.gitignore` and `.gitingestignore` by default. A recen
 
 ### Need More Help?
 
-- 📝 Check the Developer Console: `Help > Toggle Developer Tools`
+- 📝 Check the log: **View → Output**, then choose **GitIngest**
 - 🐛 Report bugs on [GitHub Issues](https://github.com/ShreyPurohit/gitingest-vsextension/issues)
 - 💬 Join discussions in our GitHub repository
 
@@ -377,7 +386,11 @@ Your privacy and security are our top priorities:
 
 - All analysis happens on your machine
 - No code sent to external servers
-- No internet connection required
+
+The internet is used for two downloads, neither of which contains your code:
+
+- **The `gitingest` Python package**, if you do not have it. The extension asks first, then installs it for your user account with pip or, if your Python does not allow that, in `~/.gitingest-venv`.
+- **A tokenizer file** of about 4 MB, which `gitingest` fetches to estimate the token count. It is kept in your temporary folder. With current `gitingest` versions, an offline analysis still works and only leaves out the estimate.
 
 </details>
 
@@ -393,9 +406,9 @@ Your privacy and security are our top priorities:
 <details>
 <summary>🛡️ Safe Operation</summary>
 
-- Read-only analysis of your files
-- No modifications to your codebase
-- Optional cleanup features with user consent
+- Analysis only reads your files
+- **Add to Ingest** copies files into a staging folder in your workspace, and **Save to File** writes the digest there
+- Cleanup of the staging folder is off by default
 
 </details>
 

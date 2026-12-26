@@ -3,8 +3,8 @@ import { ERROR_MESSAGES } from '../config';
 import { AnalysisResultData, WebviewMessage } from '../types';
 import { normalizeIngestOptions } from '../utils/ingestOptions';
 import { togglePattern } from '../utils/patternToggle';
-import { processManager } from '../utils/processManager';
-import { AnalysisService } from './analysisService';
+import { logger } from '../utils/logger';
+import { AnalysisRunner } from './analysisRunner';
 import { WebviewService } from './webviewService';
 import { WorkspaceService } from './workspaceService';
 
@@ -14,11 +14,10 @@ export async function handleWebviewMessage(
 ): Promise<void> {
     try {
         switch (message.command) {
-            case 'analyze':
-                await handleAnalyzeCommand(panel);
-                break;
             case 'cancel':
-                await handleCancelCommand(panel);
+                // Closing the panel stops its analysis, see AnalysisRunner.
+                panel.dispose();
+                vscode.window.showInformationMessage('Analysis cancelled');
                 break;
             case 'copy':
                 await handleCopyCommand(panel, message);
@@ -33,10 +32,13 @@ export async function handleWebviewMessage(
                 handleToggleFilter(panel, message);
                 break;
             case 'retry':
-                await handleAnalyzeCommand(panel);
+                await AnalysisRunner.rerun(panel);
                 break;
             case 'reIngest':
                 await handleReIngestCommand(panel, message);
+                break;
+            case 'showLog':
+                logger().show();
                 break;
         }
     } catch (error) {
@@ -45,33 +47,11 @@ export async function handleWebviewMessage(
     }
 }
 
-async function handleAnalyzeCommand(panel: vscode.WebviewPanel): Promise<void> {
-    await processManager.killCurrentProcess();
-    const workspaceFolder = WorkspaceService.getWorkspaceFolder();
-    if (!workspaceFolder) {
-        throw new Error(ERROR_MESSAGES.NO_WORKSPACE);
-    }
-
-    try {
-        await AnalysisService.verifyDependencies(panel);
-        await AnalysisService.analyze(panel, workspaceFolder.uri.fsPath, 'Analyzing repository...');
-    } catch (error) {
-        const errorMessage = error instanceof Error ? error.message : ERROR_MESSAGES.UNKNOWN_ERROR;
-        WebviewService.showError(panel, 'Analysis Failed', [errorMessage]);
-    }
-}
-
-async function handleCancelCommand(panel: vscode.WebviewPanel): Promise<void> {
-    await processManager.killCurrentProcess();
-    panel.dispose();
-    vscode.window.showInformationMessage('Analysis cancelled');
-}
-
 async function handleCopyCommand(
     panel: vscode.WebviewPanel,
     message: WebviewMessage,
 ): Promise<void> {
-    const text = message.section ? sectionText(panel, message.section) : message.text;
+    const text = message.section && sectionText(panel, message.section);
     if (text) {
         await vscode.env.clipboard.writeText(text);
         vscode.window.showInformationMessage('Analysis output copied to clipboard!');
@@ -134,33 +114,10 @@ async function handleReIngestCommand(
         return;
     }
 
-    const pathTrimmed = typeof message.path === 'string' ? message.path.trim() : '';
-    if (!pathTrimmed) {
-        WebviewService.showError(panel, 'Re-Ingest Failed', [
-            'No folder path provided. Close and run Analyze or Analyze This Folder again.',
-        ]);
-        return;
-    }
-    const workspaceFolder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(pathTrimmed));
-    if (!workspaceFolder) {
-        WebviewService.showError(panel, 'Re-Ingest Failed', [
-            'Folder is not in the workspace or no longer exists.',
-        ]);
-        return;
-    }
-    await processManager.killCurrentProcess();
-    try {
-        await AnalysisService.verifyDependencies(panel);
-        await AnalysisService.analyze(
-            panel,
-            pathTrimmed,
-            'Re-analyzing folder...',
-            message.options,
-        );
-    } catch (error) {
-        const errorMessage = error instanceof Error ? error.message : ERROR_MESSAGES.UNKNOWN_ERROR;
-        WebviewService.showError(panel, 'Re-Ingest Failed', [errorMessage]);
-    }
+    await AnalysisRunner.rerun(panel, {
+        statusMessage: 'Re-analyzing folder...',
+        options: message.options,
+    });
 }
 
 async function handleOpenInEditor(panel: vscode.WebviewPanel): Promise<void> {
@@ -168,10 +125,8 @@ async function handleOpenInEditor(panel: vscode.WebviewPanel): Promise<void> {
 }
 
 async function handleSaveToFile(panel: vscode.WebviewPanel): Promise<void> {
-    const workspaceFolder = WorkspaceService.getWorkspaceFolder();
-    if (!workspaceFolder) {
-        throw new Error(ERROR_MESSAGES.NO_WORKSPACE);
-    }
-
-    await WorkspaceService.saveResultsToFile(digest(panel));
+    await WorkspaceService.saveResultsToFile(
+        digest(panel),
+        WebviewService.getPanelState(panel)?.ingestedPath,
+    );
 }
