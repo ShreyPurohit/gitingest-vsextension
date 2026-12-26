@@ -1,22 +1,28 @@
 // Message types
 export interface WebviewMessage {
     command:
-        | 'analyze'
         | 'cancel'
         | 'copy'
         | 'saveToFile'
         | 'openInEditor'
         | 'retry'
         | 'reIngest'
-        | 'toggleFilter';
-    text?: string;
-    path?: string;
+        | 'toggleFilter'
+        | 'showLog';
     /** Which part of the digest a copy applies to; the extension holds the text. */
     section?: 'summary' | 'tree' | 'content' | 'all';
     /** Tree entry clicked, and which list the panel is editing. */
     pattern?: string;
     mode?: 'include' | 'exclude';
     /** Filters edited in the results panel; untrusted, normalized before use. */
+    options?: unknown;
+}
+
+/** What a panel was asked to analyze; kept so it can be run again. */
+export interface AnalysisRequest {
+    targetPath: string;
+    statusMessage: string;
+    /** Filters replacing the workspace settings; untrusted, normalized before use. */
     options?: unknown;
 }
 
@@ -28,6 +34,14 @@ export interface IngestOptions {
     maxFileSize: number;
 }
 
+/** The Add to Ingest folder, as the wrapper script needs to know it. */
+export interface StagingInfo {
+    /** Absolute path of the staging folder. */
+    folder: string;
+    /** Files staged one by one, relative to `folder`; kept even when an ignore rule matches. */
+    files: string[];
+}
+
 /** Filter state shown in the results panel: what the run used, and what the settings say. */
 export interface ResultFilters {
     applied: IngestOptions;
@@ -37,17 +51,6 @@ export interface ResultFilters {
      * Used when the staging folder was removed by Delete After Ingest.
      */
     reIngestUnavailableReason?: string;
-}
-
-// Configuration types
-export interface ThemeColors {
-    primary: string;
-    primaryHover: string;
-    danger: string;
-    dangerHover: string;
-    background: string;
-    border: string;
-    text: string;
 }
 
 export interface StatusMessage {
@@ -62,14 +65,9 @@ export interface AnalysisResultData {
     content: string;
 }
 
-export interface AnalysisResult {
-    type: 'success' | 'error';
-    data?: AnalysisResultData;
-    message?: string;
-}
-
 export interface ButtonProps {
-    onClick: string;
+    /** Entry of the panel script's `actions`, or the command sent to the extension. */
+    action: string;
     variant?: 'primary' | 'danger';
     icon?: string;
     children: string;
@@ -83,8 +81,8 @@ export interface SectionProps {
     title: string;
     /** Escaped text rendered in the default <pre> body. */
     content: string;
-    copyButton?: boolean;
-    copyFunction?: string;
+    /** Part of the digest its Copy button copies. */
+    name: NonNullable<WebviewMessage['section']>;
     /** Custom body markup, replacing the default <pre>. */
     body?: string;
 }
@@ -96,6 +94,7 @@ export type FilterMode = 'include' | 'exclude';
 export interface IngestDirectoryEntry {
     name: string;
     isDirectory: boolean;
+    isSymbolicLink?: boolean;
 }
 
 /**

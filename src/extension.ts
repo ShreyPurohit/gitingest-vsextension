@@ -1,48 +1,40 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { COMMANDS, ERROR_MESSAGES, LAST_INGEST_OPTIONS_KEY } from './config';
+import {
+    COMMANDS,
+    ERROR_MESSAGES,
+    LAST_INGEST_OPTIONS_KEY,
+    LAST_INGESTED_PATH_KEY,
+} from './config';
+import { AnalysisRunner } from './services/analysisRunner';
 import { AnalysisService } from './services/analysisService';
-import { WebviewService } from './services/webviewService';
 import { WorkspaceService } from './services/workspaceService';
 import { resolveFolderTarget } from './utils/folderTarget';
+import { withoutNestedPaths } from './utils/ingestPaths';
 import { OsUtils } from './utils/osUtils';
-import { processManager } from './utils/processManager';
 import { readReIngestUnavailableReason } from './utils/reIngestAvailability';
 import {
-    changedFolderChoices,
+    changeScopeChoices,
     filterUrisUnderRelativeFolder,
     resolveScmSelection,
 } from './utils/scmGroupResources';
 import { toGlobPattern } from './utils/treeParser';
 
 /**
- * Swallow a failed process-kill (best-effort cleanup). A named function keeps
- * `.catch(...)` valid even when esbuild's production `drop: ['console']` removes
- * the log — a bare `.catch(console.error)` would become `.catch(undefined)` and
- * surface as an unhandled rejection.
+ * For editors that pass an un-revived SCM handle (seen in Kiro, not in 1.5.11:
+ * https://github.com/kirodotdev/Kiro/issues/11835): we know every change but not which
+ * one was clicked, so ask. Returns [] only when the user dismisses the picker.
  */
-function logKillFailure(error: unknown): void {
-    console.error(ERROR_MESSAGES.PROCESS_KILL_FAILED, error);
-}
-
-/**
- * Fallback folder scoping for editors that pass an un-revived SCM handle (Kiro —
- * docs/KIRO-SCM-BUG.md): we have the whole group's changes but not which folder
- * was clicked. Offer a QuickPick of the changed folders so the user still gets
- * per-folder scoping. One folder or none → nothing to disambiguate, return as-is.
- * Returns [] only when the user dismisses the picker.
- */
-async function promptForScmFolderScope(groupUris: vscode.Uri[]): Promise<vscode.Uri[]> {
-    const folders = changedFolderChoices(groupUris);
-    if (folders.length <= 1) {
+async function promptForScmScope(groupUris: vscode.Uri[]): Promise<vscode.Uri[]> {
+    if (groupUris.length <= 1) {
         return groupUris;
     }
 
     const ALL = 'All changes';
-    const picked = await vscode.window.showQuickPick([ALL, ...folders], {
+    const picked = await vscode.window.showQuickPick([ALL, ...changeScopeChoices(groupUris)], {
         title: 'GitIngest: which changes to ingest?',
         placeHolder:
-            'This editor did not report the clicked folder — pick a scope (or All changes)',
+            'This editor did not report what you clicked. Choose a folder, a file or All changes.',
     });
 
     if (picked === undefined) {
@@ -75,28 +67,27 @@ function registerCommands(context: vscode.ExtensionContext): vscode.Disposable[]
     ];
 }
 
-async function handleAnalyze(panel?: vscode.WebviewPanel): Promise<void> {
-    if (!panel) {
-        panel = WebviewService.createAnalysisPanel();
+async function handleAnalyze(): Promise<void> {
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    if (folders.length === 0) {
+        vscode.window.showErrorMessage(ERROR_MESSAGES.NO_WORKSPACE);
+        return;
     }
 
-    panel.onDidDispose(() => {
-        processManager.killCurrentProcess().catch(logKillFailure);
+    const folder =
+        folders.length === 1
+            ? folders[0]
+            : await vscode.window.showWorkspaceFolderPick({
+                  placeHolder: 'Which folder should GitIngest analyze?',
+              });
+    if (!folder) {
+        return; // user dismissed the picker
+    }
+
+    await AnalysisRunner.open('GitIngest Analysis', {
+        targetPath: folder.uri.fsPath,
+        statusMessage: 'Analyzing repository...',
     });
-
-    try {
-        await AnalysisService.verifyDependencies(panel);
-        const workspaceFolder = WorkspaceService.getWorkspaceFolder();
-
-        if (!workspaceFolder) {
-            throw new Error(ERROR_MESSAGES.NO_WORKSPACE);
-        }
-
-        await AnalysisService.analyze(panel, workspaceFolder.uri.fsPath, 'Analyzing repository...');
-    } catch (error) {
-        const errorMessage = error instanceof Error ? error.message : ERROR_MESSAGES.UNKNOWN_ERROR;
-        WebviewService.showError(panel, 'Analysis Failed', [errorMessage]);
-    }
 }
 
 async function handleAnalyzeFolderFromScm(
@@ -109,8 +100,8 @@ async function handleAnalyzeFolderFromScm(
     }
 
     // scopeResolved: clicked file/folder URI, or an intentional group header.
-    // Otherwise (un-revived marshalled handle — docs/KIRO-SCM-BUG.md) offer a picker.
-    const uris = scopeResolved ? resolved : await promptForScmFolderScope(resolved);
+    // Otherwise (un-revived marshalled handle, see promptForScmScope) offer a picker.
+    const uris = scopeResolved ? resolved : await promptForScmScope(resolved);
     if (uris.length === 0) {
         return; // user dismissed the picker
     }
@@ -129,7 +120,7 @@ async function handleAnalyzeFolderFromScm(
         }
     }
 
-    // Digest only the selected changes: workspace-relative include globs.
+    // Digest only the selected changes: exact paths, anchored at the workspace folder.
     const includePatterns: string[] = [];
     const seen = new Set<string>();
     for (const uri of uris) {
@@ -167,7 +158,7 @@ async function handleAddToIngestFromScm(
         vscode.window.showErrorMessage(ERROR_MESSAGES.SCM_UNRESOLVED);
         return;
     }
-    const uris = scopeResolved ? resolved : await promptForScmFolderScope(resolved);
+    const uris = scopeResolved ? resolved : await promptForScmScope(resolved);
     if (uris.length === 0) {
         return; // user dismissed the picker
     }
@@ -179,49 +170,33 @@ async function runAnalyzeFolder(resourceUri?: vscode.Uri): Promise<void> {
     await analyzeResolvedFolder(targetUri);
 }
 
-async function analyzeResolvedFolder(
-    targetUri?: vscode.Uri,
-    optionsOverride?: unknown,
-): Promise<void> {
+async function analyzeResolvedFolder(targetUri?: vscode.Uri, options?: unknown): Promise<void> {
     if (!targetUri) {
         vscode.window.showErrorMessage(ERROR_MESSAGES.INVALID_FOLDER);
         return;
     }
 
     const folderName = path.basename(targetUri.fsPath);
-    const panel = WebviewService.createAnalysisPanel(`GitIngest: ${folderName}`);
-
-    panel.onDidDispose(() => {
-        processManager.killCurrentProcess().catch(logKillFailure);
+    await AnalysisRunner.open(`GitIngest: ${folderName}`, {
+        targetPath: targetUri.fsPath,
+        statusMessage: `Analyzing folder: ${folderName}...`,
+        options,
     });
-
-    try {
-        await AnalysisService.verifyDependencies(panel);
-        await AnalysisService.analyze(
-            panel,
-            targetUri.fsPath,
-            `Analyzing folder: ${folderName}...`,
-            optionsOverride,
-        );
-    } catch (error) {
-        const errorMessage = error instanceof Error ? error.message : ERROR_MESSAGES.UNKNOWN_ERROR;
-        WebviewService.showError(panel, 'Analysis Failed', [errorMessage]);
-    }
 }
 
-async function runAddToIngest(resourceUri?: vscode.Uri): Promise<void> {
-    if (!resourceUri) {
-        vscode.window.showErrorMessage('No file or folder selected.');
-        return;
-    }
-
-    try {
-        await WorkspaceService.addToIngest(resourceUri);
-    } catch (error) {
-        const message =
-            error instanceof Error ? error.message : 'Failed to add the selected item to ingest.';
-        vscode.window.showErrorMessage(message);
-    }
+/** Explorer passes the clicked resource, then the full multi-selection. */
+async function runAddToIngest(
+    resourceUri?: vscode.Uri,
+    selectedUris?: vscode.Uri[],
+): Promise<void> {
+    const selection =
+        Array.isArray(selectedUris) && selectedUris.length > 0
+            ? selectedUris
+            : resourceUri
+              ? [resourceUri]
+              : [];
+    const paths = new Set(withoutNestedPaths(selection.map((uri) => uri.fsPath)));
+    await runAddManyToIngest(selection.filter((uri) => paths.has(uri.fsPath)));
 }
 
 async function runAddManyToIngest(resourceUris: vscode.Uri[]): Promise<void> {
@@ -250,7 +225,7 @@ async function handleReIngest(context: vscode.ExtensionContext): Promise<void> {
         return;
     }
 
-    const lastPath = context.workspaceState.get<string>('gitingest.lastIngestedPath');
+    const lastPath = context.workspaceState.get<string>(LAST_INGESTED_PATH_KEY);
     if (!lastPath || typeof lastPath !== 'string' || lastPath.trim() === '') {
         vscode.window.showInformationMessage(
             "No previous folder to re-ingest. Use 'Analyze' or 'Analyze This Folder' first.",
@@ -260,22 +235,15 @@ async function handleReIngest(context: vscode.ExtensionContext): Promise<void> {
     const pathTrimmed = lastPath.trim();
     const workspaceFolder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(pathTrimmed));
     if (!workspaceFolder) {
-        context.workspaceState.update('gitingest.lastIngestedPath', undefined);
+        context.workspaceState.update(LAST_INGESTED_PATH_KEY, undefined);
         vscode.window.showWarningMessage(
             'Last ingested folder is no longer in the workspace or no longer exists.',
         );
         return;
     }
-    const panel = WebviewService.createAnalysisPanel('GitIngest: Re-Ingest');
-    panel.onDidDispose(() => {
-        processManager.killCurrentProcess().catch(logKillFailure);
+    await AnalysisRunner.open('GitIngest: Re-Ingest', {
+        targetPath: pathTrimmed,
+        statusMessage: 'Re-analyzing folder...',
+        options: context.workspaceState.get<unknown>(LAST_INGEST_OPTIONS_KEY),
     });
-    try {
-        await AnalysisService.verifyDependencies(panel);
-        const lastOptions = context.workspaceState.get<unknown>(LAST_INGEST_OPTIONS_KEY);
-        await AnalysisService.analyze(panel, pathTrimmed, 'Re-analyzing folder...', lastOptions);
-    } catch (error) {
-        const errorMessage = error instanceof Error ? error.message : ERROR_MESSAGES.UNKNOWN_ERROR;
-        WebviewService.showError(panel, 'Re-Ingest Failed', [errorMessage]);
-    }
 }

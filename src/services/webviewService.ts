@@ -27,11 +27,7 @@ export class WebviewService {
     }
 
     public static setupMessageHandler(panel: vscode.WebviewPanel): void {
-        panel.webview.onDidReceiveMessage(
-            (message) => handleWebviewMessage(message, panel),
-            undefined,
-            [],
-        );
+        panel.webview.onDidReceiveMessage((message) => handleWebviewMessage(message, panel));
     }
 
     public static updateLoadingStatus(panel: vscode.WebviewPanel, messages: StatusMessage[]): void {
