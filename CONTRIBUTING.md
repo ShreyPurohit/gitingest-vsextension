@@ -75,6 +75,8 @@ Tagged releases (`v*`) and manual **Release** workflow runs only:
 1. Run all CI jobs above
 2. Optionally attach the `.vsix` they built and tested to a **GitHub Release**
 
+The release notes come from that version's section in `CHANGELOG.md`, so write it before tagging. The run fails if the section is missing or empty. Running it again for an existing release replaces any notes you edited on GitHub.
+
 That step does **not** need marketplace credentials. Publishing to stores is separate because each store has its own account:
 
 | Target                    | Authentication                                                                                        |

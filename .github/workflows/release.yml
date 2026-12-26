@@ -59,12 +59,33 @@ jobs:
                   if-no-files-found: error
                   retention-days: 90
 
+            # Also runs in trials, so a missing changelog section shows up before tagging.
+            - name: Take the release notes from the changelog
+              shell: bash
+              env:
+                  VERSION: ${{ steps.meta.outputs.version }}
+                  VSIX: ${{ steps.meta.outputs.vsix }}
+              run: |
+                  unzip -p "$VSIX" extension/changelog.md | tr -d '\r' | awk -v heading="## [$VERSION]" '
+                      /^## / { inside = index($0, heading) == 1; next }
+                      !inside || /^---$/ { next }
+                      /^(Security|Added|Changed|Deprecated|Removed|Fixed)$/ { $0 = "### " $0 }
+                      { print }
+                  ' > release-notes.md
+                  if ! grep -q '[^[:space:]]' release-notes.md; then
+                      echo "::error::CHANGELOG.md has no notes under '## [$VERSION]'."
+                      exit 1
+                  fi
+                  cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
+
             - name: Create GitHub Release
               if: github.ref_type == 'tag' || inputs.create_github_release
               uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
               with:
                   tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', steps.meta.outputs.version) }}
                   name: GitIngest ${{ steps.meta.outputs.version }}
+                  body_path: release-notes.md
+                  # Adds the pull request list and compare link below the notes.
                   generate_release_notes: true
                   files: ${{ steps.meta.outputs.vsix }}
                   fail_on_unmatched_files: true
